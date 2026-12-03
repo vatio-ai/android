@@ -45,7 +45,7 @@ public class Vatio @JvmOverloads constructor(
     client: OkHttpClient? = null,
 ) {
     public companion object {
-        public const val VERSION: String = "0.3.0"
+        public const val VERSION: String = "0.4.0"
 
         private val sharedClient by lazy { OkHttpClient() }
     }
@@ -92,6 +92,32 @@ public class Vatio @JvmOverloads constructor(
         if (signedToken != null) builder.header("Vatio-Visitor-Token", signedToken)
         val body = send(builder.build())
         return decode(body) { json -> json.list("data").map(::parseConversation) }
+    }
+
+    /**
+     * One of this visitor's conversations by its id: the `chat_id` a push
+     * notification carried about a message the agent wrote first. Open it
+     * with [VatioChat.open].
+     *
+     * Vatio answers only the person it belongs to: pass the same
+     * [visitorToken] you give [VatioChat] for a conversation they had signed
+     * in, which works on any device. An anonymous one opens on the install it
+     * started on. Anything else throws `not_found`: another person's, one in
+     * another environment and one that does not exist look the same.
+     */
+    @JvmOverloads
+    public suspend fun conversation(id: Long, visitorToken: String? = null): VatioConversation {
+        validateToken()
+        val signedToken = visitorToken?.takeIf { it.isNotEmpty() }
+        val visitorRef = storage(signedToken).visitorRef
+        if (visitorRef == null && signedToken == null) {
+            throw VatioException("not_found", "no conversation $id for this visitor", 404)
+        }
+        val query = visitorRef?.let { "?visitor_ref=${queryEscaped(it)}" } ?: ""
+        val builder = requestBuilder("chats/$id$query", token).get()
+        if (signedToken != null) builder.header("Vatio-Visitor-Token", signedToken)
+        val body = send(builder.build())
+        return decode(body, ::parseConversation)
     }
 
     // Internals

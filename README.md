@@ -45,7 +45,7 @@ dependencyResolutionManagement {
 
 // app/build.gradle.kts
 dependencies {
-    implementation("com.github.vatio-ai:android:0.3.0")
+    implementation("com.github.vatio-ai:android:0.4.0")
 }
 ```
 
@@ -81,6 +81,7 @@ chat.dismissFeedback()               // or decline it
 vatio.config()                       // agent name, avatar, accent, greeting, suggestions
 vatio.conversations()                // this visitor's past conversations
 chat.open(conversation)              // switch to one of them
+chat.open(conversationId)            // or to one by id, e.g. a push notification's chat_id
 ```
 
 A `VatioMessage` has `id`, `role` (`Role.User`, `Role.Assistant`), `content`
@@ -281,8 +282,8 @@ per workspace and per signed-in user. Chat credentials last 12 hours; after
 that, `resume()` finds nothing and the next `send` starts a new conversation.
 
 Limits are the same as on the web: 4,000 characters per message, and per IP
-and workspace, per minute, 10 conversations started, 30 messages and 60
-configuration reads or conversation lists.
+and workspace, per minute, 10 conversations started, 30 messages, 60
+configuration reads or conversation lists, and 30 conversations opened by id.
 
 ## Errors
 

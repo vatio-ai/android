@@ -239,6 +239,16 @@ public class VatioChat @JvmOverloads constructor(
     }
 
     /**
+     * Switches to the conversation with this id: the `chat_id` a push
+     * notification carried. It must be this visitor's (see
+     * [Vatio.conversation]), or this throws `not_found` and leaves the current
+     * conversation as it was.
+     */
+    public suspend fun open(conversationId: Long) {
+        open(vatio.conversation(conversationId, visitorToken))
+    }
+
+    /**
      * Forgets the stored conversation and clears [messages]. The next [send]
      * starts a new one. Server history is kept.
      */

@@ -27,9 +27,8 @@ import java.util.concurrent.TimeUnit
  *     chat.send("hola")
  *
  * [token] is a publishable key (`vatpub_…`), meant to ship inside your app.
- * It only works from the origins it allows, so allow the app on it; the
- * steps are in https://vatio.ai/docs/sdk/android.
- * A `vat_` token is a developer secret and must never ship in an app.
+ * It works from any app; the steps are in https://vatio.ai/docs/sdk/android.
+ * A secret key (`vsk_…`) stays on your server and must never ship in an app.
  */
 public class Vatio @JvmOverloads constructor(
     context: Context,
@@ -139,7 +138,7 @@ public class Vatio @JvmOverloads constructor(
         if (!token.startsWith("vatpub_")) {
             throw VatioException(
                 "wrong_token_kind",
-                "token must be a publishable token (vatpub_...). A vat_ token is a developer secret and must never ship in an app.",
+                "token must be a publishable token (vatpub_...). A secret key (vsk_) stays on your server and must never ship in an app.",
             )
         }
     }

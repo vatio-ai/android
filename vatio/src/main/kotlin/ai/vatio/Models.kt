@@ -233,7 +233,7 @@ public enum class ReplyStyle(internal val wire: String) {
     INSTANT("instant"),
 }
 
-/** The agent's public branding and the widget copy configured in `vatio.yml`. */
+/** The agent's public branding and the widget copy, set in the inbox's Web chat page. */
 public data class VatioConfig(
     val workspace: String,
     val environment: String,

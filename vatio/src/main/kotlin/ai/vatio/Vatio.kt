@@ -1,6 +1,7 @@
 package ai.vatio
 
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.content.SharedPreferences
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -45,7 +46,7 @@ public class Vatio @JvmOverloads constructor(
     client: OkHttpClient? = null,
 ) {
     public companion object {
-        public const val VERSION: String = "0.5.0"
+        public const val VERSION: String = "0.6.0"
 
         private val sharedClient by lazy { OkHttpClient() }
     }
@@ -197,7 +198,14 @@ public class Vatio @JvmOverloads constructor(
             .header("Authorization", "Bearer $bearer")
             .header("Origin", origin)
             .header("Accept", "application/json")
+            .apply { if (debugBuild) header("Vatio-Debug-Build", "1") }
     }
+
+    // A debuggable build (what Android Studio installs) talks to the newest
+    // version of the agent, the one the team has, with the same publishable
+    // key as the release build.
+    private val debugBuild: Boolean
+        get() = (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
 
     private suspend fun send(
         request: Request,

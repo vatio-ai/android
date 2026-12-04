@@ -82,6 +82,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ai.vatio.VatioAttachment
 import ai.vatio.VatioChat
+import ai.vatio.VatioConfirmation
 import ai.vatio.VatioException
 import ai.vatio.VatioFeedback
 import ai.vatio.VatioMessage
@@ -177,12 +178,15 @@ fun ConversationScreen(store: ChatStore, chat: VatioChat, modifier: Modifier = M
                 }
             }
             items(messages, key = { it.id }) { message ->
-                Bubble(
-                    message = message,
-                    paints = message.role == VatioMessage.Role.Assistant && message.id !in store.settled,
-                    onProgress = { },
-                    onFinish = { store.settle(listOf(message)) },
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Bubble(
+                        message = message,
+                        paints = message.role == VatioMessage.Role.Assistant && message.id !in store.settled,
+                        onProgress = { },
+                        onFinish = { store.settle(listOf(message)) },
+                    )
+                    message.confirmation?.let { ConfirmationCard(chat, it) }
+                }
             }
             item(key = "feedback") {
                 feedback?.takeIf { it.isOpen || it.rating != null }?.let { FeedbackCard(chat, it) }
@@ -423,6 +427,55 @@ fun FeedbackCard(chat: VatioChat, feedback: VatioFeedback) {
                 )
                 Button(onClick = { answer { chat.rate(rating, comment.ifEmpty { null }) } }, enabled = !sending) { Text("Enviar") }
             }
+        }
+        error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+    }
+}
+
+/**
+ * A confirmation card, under the reply that asked for it. The SDK says what it
+ * says and where it stands (`message.confirmation`) and takes the tap
+ * (`answerConfirmation`); the card is yours to design.
+ */
+@Composable
+fun ConfirmationCard(chat: VatioChat, confirmation: VatioConfirmation) {
+    val scope = rememberCoroutineScope()
+    var sending by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    fun answer(confirm: Boolean) {
+        sending = true
+        error = null
+        scope.launch {
+            try {
+                chat.answerConfirmation(confirmation.id, confirm)
+            } catch (e: VatioException) {
+                error = e.message
+            }
+            sending = false
+        }
+    }
+
+    Column(
+        Modifier.widthIn(max = 300.dp).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(confirmation.text, fontWeight = FontWeight.SemiBold)
+        if (confirmation.isOpen) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { answer(false) }, enabled = !sending, modifier = Modifier.weight(1f)) { Text("Cancelar") }
+                Button(onClick = { answer(true) }, enabled = !sending, modifier = Modifier.weight(1f)) { Text("Confirmar") }
+            }
+        } else {
+            val status = when (confirmation.status) {
+                VatioConfirmation.Status.CONFIRMING -> "Confirmando…"
+                VatioConfirmation.Status.CONFIRMED -> confirmation.message ?: "Listo"
+                VatioConfirmation.Status.FAILED -> "No se pudo hacer"
+                VatioConfirmation.Status.CANCELLED -> "Cancelado"
+                VatioConfirmation.Status.PENDING, VatioConfirmation.Status.EXPIRED -> "Se venció sin respuesta"
+                VatioConfirmation.Status.UNKNOWN -> "Ya no está abierta"
+            }
+            Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
     }

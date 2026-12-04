@@ -226,6 +226,42 @@ public class VatioChat @JvmOverloads constructor(
     public suspend fun dismissFeedback(): Unit = answerFeedback(dismiss = true)
 
     /**
+     * The visitor's tap on a confirmation card (`message.confirmation`):
+     * [confirm] true has the agent do it, false not. Returns the card as it
+     * now is, once the business's backend answered, which can take half a
+     * minute -- also when it was already answered or had lapsed, so draw its
+     * status either way. The message in [messages] takes the new card, and
+     * the agent's reply about it arrives as a new message. Throws a
+     * [VatioException]: `not_found`, `rate_limited`, `network_error`, ….
+     */
+    public suspend fun answerConfirmation(id: String, confirm: Boolean): VatioConfirmation =
+        withContext(Dispatchers.Main.immediate) {
+            val chat = current ?: throw VatioException("no_conversation", "there is no conversation")
+            val response = vatio.request(
+                "POST",
+                "chats/${chat.chatId}/confirmations/${pathEscaped(id)}",
+                chat.chatToken,
+                JSONObject().put("answer", if (confirm) "confirm" else "cancel"),
+                patient = true,
+                // Already answered or lapsed: the card as it is.
+                accepting = setOf(409),
+            )
+            val card = vatio.decode(response) { json ->
+                json.optJSONObject("confirmation")?.let(::parseConfirmation)
+                    ?: throw VatioException(
+                        json.string("error") ?: "invalid_response",
+                        json.string("error_description") ?: "unexpected response from Vatio",
+                    )
+            }
+            if (current?.chatId == chat.chatId) {
+                show(card)
+                // Without a socket, nothing else brings the agent's reply about it.
+                if (!subscribed) pollFor(POLL_WINDOW)
+            }
+            card
+        }
+
+    /**
      * Switches to one of the visitor's past conversations, from
      * [Vatio.conversations]. It becomes the stored one, so [resume] returns
      * to it from then on.
@@ -416,9 +452,16 @@ public class VatioChat @JvmOverloads constructor(
             is Cable.Event.Feedback -> _feedback.value = event.feedback
 
             is Cable.Event.Updated -> {
-                // A voice note's transcript, in where the "Audio" label stood.
+                // A voice note's transcript, in where the "Audio" label stood,
+                // or a confirmation card that changed. A transcript leaves the
+                // card.
                 _messages.value = _messages.value.map {
-                    if (it.id == event.id) it.copy(content = event.content, isMediaLabel = event.isMediaLabel) else it
+                    if (it.id != event.id) return@map it
+                    it.copy(
+                        content = event.content,
+                        isMediaLabel = event.isMediaLabel,
+                        confirmation = event.confirmation ?: it.confirmation,
+                    )
                 }
             }
 
@@ -571,12 +614,26 @@ public class VatioChat @JvmOverloads constructor(
         _messages.value = sorted(list)
     }
 
+    // The card as it now is, on the message that carries it.
+    private fun show(card: VatioConfirmation) {
+        _messages.value = _messages.value.map {
+            if (it.confirmation?.id == card.id && it.confirmation != card) it.copy(confirmation = card) else it
+        }
+    }
+
     private fun merge(incoming: List<VatioMessage>) {
         if (incoming.isEmpty()) return
         val list = _messages.value.toMutableList()
         val known = list.mapTo(HashSet()) { it.id }
         for (message in incoming) {
-            if (message.id in known) continue
+            if (message.id in known) {
+                // History loaded again (a resume after close()) brings a card
+                // answered or lapsed since.
+                val card = message.confirmation ?: continue
+                val index = list.indexOfFirst { it.id == message.id }
+                if (index >= 0 && list[index].confirmation != card) list[index] = list[index].copy(confirmation = card)
+                continue
+            }
             // A resync can return the visitor's message before `send` hears
             // back: it replaces the pending copy instead of doubling it.
             if (message.role == VatioMessage.Role.User) {

@@ -33,7 +33,13 @@ internal class Cable(
         data class Typing(val typing: Boolean) : Event
         data class Message(val message: VatioMessage) : Event
         data class Feedback(val feedback: VatioFeedback?) : Event
-        data class Updated(val id: Long, val content: String, val isMediaLabel: Boolean) : Event
+        /** [confirmation] is null when the card did not change. */
+        data class Updated(
+            val id: Long,
+            val content: String,
+            val isMediaLabel: Boolean,
+            val confirmation: VatioConfirmation?,
+        ) : Event
         data object Closed : Event
     }
 
@@ -133,6 +139,9 @@ internal class Cable(
                             id = update.getLong("id"),
                             content = update.string("content") ?: "",
                             isMediaLabel = update.bool("content_is_media_label") ?: false,
+                            confirmation = update.optJSONObject("confirmation")?.let {
+                                try { parseConfirmation(it) } catch (_: JSONException) { null }
+                            },
                         ),
                     )
                 }

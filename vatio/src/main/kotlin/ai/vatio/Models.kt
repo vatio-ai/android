@@ -34,6 +34,12 @@ public data class VatioMessage(
      * [textWithoutButtons] and a button per entry under it.
      */
     val buttons: List<VatioButton> = emptyList(),
+    /**
+     * A card asking the visitor to confirm what the agent is about to do for
+     * them, on the reply that asked for it; null on every other message. Only
+     * their tap answers it: [VatioChat.answerConfirmation].
+     */
+    val confirmation: VatioConfirmation? = null,
 ) {
     val isFromVisitor: Boolean get() = role == Role.User
 
@@ -73,6 +79,54 @@ public data class VatioButton(
 ) {
     internal val isLink: Boolean
         get() = type == "url" && (url.startsWith("https://", ignoreCase = true) || url.startsWith("http://", ignoreCase = true))
+}
+
+/**
+ * A card asking the visitor to confirm something the agent is about to do for
+ * them (book, pay, cancel), from a tool that waits for their own yes. Draw
+ * [text] with Confirm and Cancel while [isOpen], and its [status] otherwise.
+ * Only the visitor's tap answers it, with [VatioChat.answerConfirmation]: the
+ * agent cannot, and a "yes" typed in the chat does not.
+ */
+public data class VatioConfirmation(
+    val id: String,
+    val status: Status,
+    /** What it will do, in the business's own words or the tool's. */
+    val text: String,
+    /** When it lapses unanswered; null when it does not. */
+    val expiresAt: Instant? = null,
+    val answeredAt: Instant? = null,
+    /**
+     * What came of it, in the business's own words, once [Status.CONFIRMED];
+     * null otherwise. The agent's reply about it arrives as a message either
+     * way.
+     */
+    val message: String? = null,
+) {
+    /** Still takes a tap: pending, and not past [expiresAt]. */
+    val isOpen: Boolean
+        get() = status == Status.PENDING && (expiresAt == null || expiresAt.isAfter(Instant.now()))
+
+    public enum class Status(internal val wire: String) {
+        /** Waiting for the tap: draw Confirm and Cancel while [expiresAt] is ahead. */
+        PENDING("pending"),
+        /** Confirm was tapped and the call is out. */
+        CONFIRMING("confirming"),
+        /** Done. [message] has the business's own words, when it gave any. */
+        CONFIRMED("confirmed"),
+        /** Confirm was tapped and it could not be done. */
+        FAILED("failed"),
+        /** Cancel was tapped, or the agent called it off. */
+        CANCELLED("cancelled"),
+        /** Nobody tapped it in time. */
+        EXPIRED("expired"),
+        /** A status this SDK version does not know yet. Treat it as closed. */
+        UNKNOWN("");
+
+        internal companion object {
+            fun of(wire: String?): Status = entries.firstOrNull { it != UNKNOWN && it.wire == wire } ?: UNKNOWN
+        }
+    }
 }
 
 private val LEFTOVER = Regex("^[\\s\\p{P}\\p{S}]*$")

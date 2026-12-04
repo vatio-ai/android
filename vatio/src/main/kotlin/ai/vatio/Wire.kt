@@ -1,6 +1,7 @@
 package ai.vatio
 
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 import java.time.Instant
 import java.time.OffsetDateTime
@@ -28,6 +29,17 @@ internal fun parseMessage(json: JSONObject): VatioMessage = VatioMessage(
     attachments = json.list("attachments").map(::parseAttachment),
     isMediaLabel = json.bool("content_is_media_label") ?: false,
     buttons = json.list("buttons").mapNotNull(::parseButton),
+    // A card of a shape this version cannot read leaves its message alone.
+    confirmation = json.optJSONObject("confirmation")?.let { try { parseConfirmation(it) } catch (_: JSONException) { null } },
+)
+
+internal fun parseConfirmation(json: JSONObject): VatioConfirmation = VatioConfirmation(
+    id = json.getString("id"),
+    status = VatioConfirmation.Status.of(json.string("status")),
+    text = json.string("text") ?: "",
+    expiresAt = parseDate(json.string("expires_at")),
+    answeredAt = parseDate(json.string("answered_at")),
+    message = json.string("message"),
 )
 
 internal fun parseButton(json: JSONObject): VatioButton? {

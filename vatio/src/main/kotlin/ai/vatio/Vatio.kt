@@ -45,7 +45,7 @@ public class Vatio @JvmOverloads constructor(
     client: OkHttpClient? = null,
 ) {
     public companion object {
-        public const val VERSION: String = "0.4.0"
+        public const val VERSION: String = "0.5.0"
 
         private val sharedClient by lazy { OkHttpClient() }
     }
@@ -58,6 +58,12 @@ public class Vatio @JvmOverloads constructor(
     // while is dead even if the network never said so.
     internal val socketClient: OkHttpClient by lazy {
         this.client.newBuilder().pingInterval(15, TimeUnit.SECONDS).readTimeout(0, TimeUnit.MILLISECONDS).build()
+    }
+
+    // A tap on a confirmation card waits for the business's backend, which
+    // may take its 30 seconds.
+    internal val patientClient: OkHttpClient by lazy {
+        this.client.newBuilder().readTimeout(90, TimeUnit.SECONDS).build()
     }
 
     internal val origin: String get() = "android-app://${appId.lowercase()}"
@@ -139,9 +145,21 @@ public class Vatio @JvmOverloads constructor(
 
     internal val cableUrl: HttpUrl get() = parsedBaseUrl().newBuilder().addPathSegment("cable").build()
 
-    internal suspend fun request(method: String, path: String, bearer: String, body: JSONObject? = null): String {
+    /**
+     * [patient] waits as long as a call that waits on someone else needs; a
+     * status in [accepting] returns its body instead of throwing.
+     */
+    internal suspend fun request(
+        method: String,
+        path: String,
+        bearer: String,
+        body: JSONObject? = null,
+        patient: Boolean = false,
+        accepting: Set<Int> = emptySet(),
+    ): String {
         val requestBody = body?.toString()?.toRequestBody("application/json".toMediaType())
-        return send(requestBuilder(path, bearer).method(method, requestBody).build())
+        val request = requestBuilder(path, bearer).method(method, requestBody).build()
+        return send(request, if (patient) patientClient else client, accepting)
     }
 
     /** multipart/form-data: `content` and one `files[]` part per upload. */
@@ -181,7 +199,11 @@ public class Vatio @JvmOverloads constructor(
             .header("Accept", "application/json")
     }
 
-    private suspend fun send(request: Request): String = withContext(Dispatchers.IO) {
+    private suspend fun send(
+        request: Request,
+        client: OkHttpClient = this.client,
+        accepting: Set<Int> = emptySet(),
+    ): String = withContext(Dispatchers.IO) {
         val response = try {
             client.newCall(request).execute()
         } catch (e: IOException) {
@@ -193,7 +215,7 @@ public class Vatio @JvmOverloads constructor(
             } catch (e: IOException) {
                 throw VatioException("network_error", e.message ?: "the response was cut off")
             }
-            if (!it.isSuccessful) throw errorFrom(body, it.code)
+            if (!it.isSuccessful && it.code !in accepting) throw errorFrom(body, it.code)
             body
         }
     }
@@ -208,6 +230,9 @@ public class Vatio @JvmOverloads constructor(
 
 internal fun queryEscaped(value: String): String =
     HttpUrl.Builder().scheme("https").host("x").addQueryParameter("v", value).build().encodedQuery!!.removePrefix("v=")
+
+internal fun pathEscaped(value: String): String =
+    HttpUrl.Builder().scheme("https").host("x").addPathSegment(value).build().encodedPath.removePrefix("/")
 
 /**
  * The stored conversation and visitor id, kept per person: a different

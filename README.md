@@ -48,7 +48,7 @@ dependencyResolutionManagement {
 
 // app/build.gradle.kts
 dependencies {
-    implementation("com.github.vatio-ai:android:0.6.0")
+    implementation("com.github.vatio-ai:android:0.7.0")
 }
 ```
 
@@ -81,6 +81,7 @@ chat.close()                         // disconnect
 chat.rate(VatioFeedback.Rating.GOOD) // answer it: GOOD NEUTRAL BAD (+ comment)
 chat.dismissFeedback()               // or decline it
 chat.answerConfirmation(card.id, confirm = true)   // the tap on a message.confirmation card
+chat.tap(button)                     // the tap on an option: in message.buttons or a card's button
 
 vatio.config()                       // agent name, avatar, accent, greeting, suggestions
 vatio.conversations()                // this visitor's past conversations
@@ -92,6 +93,15 @@ A `VatioMessage` has `id`, `role` (`Role.User`, `Role.Assistant`), `content`
 (markdown, untrusted), `createdAt` and `isPending`. The visitor's message
 appears in `messages` the moment `send` is called, with `isPending == true`
 until the server acknowledges it; the reply follows on its own.
+
+A reply can also carry `buttons`, either one link (`type == "url"`) or up to
+ten options to tap (`isReply`, with `id` and an optional `description`), and
+`cards`, two to ten `VatioCard`s (`title`, `text`, `image`, `button`). Draw
+`textWithoutButtons` above them: it leaves out the link and the lines that
+name each option and card. `tap(button)` sends an option the way `send` sends
+text, and the visitor's message it adds has the option's id as `buttonId`.
+`example/` draws both (`OptionChips`, `CardRow` in `Views.kt`); see
+<https://vatio.ai/docs/buttons#in-your-app>.
 
 The chat's state belongs to the main thread, and every suspending call
 switches to it, so call them from any scope. Keep the chat in a `ViewModel`
@@ -315,6 +325,7 @@ Every failure is a `VatioException` with a `code`, a `message` and the HTTP
 | `no_agent_deployed` | The workspace has no agent yet |
 | `blank_content`, `content_too_long` | The message is empty or over 4,000 characters |
 | `too_many_files`, `file_too_large`, `unsupported_file_type` | More than four files, one over 8 MB, or a type the agent cannot read |
+| `invalid_button`, `unknown_button` | `tap` got a button that is not an option, or an option the conversation's latest replies do not offer |
 | `rate_limited` | Too many requests; back off |
 | `subscription_rejected` | The chat credential expired; the next `send` starts a new conversation |
 | `network_error` | The request never got an answer |

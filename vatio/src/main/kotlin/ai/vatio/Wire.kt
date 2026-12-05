@@ -31,6 +31,8 @@ internal fun parseMessage(json: JSONObject): VatioMessage = VatioMessage(
     buttons = json.list("buttons").mapNotNull(::parseButton),
     // A card of a shape this version cannot read leaves its message alone.
     confirmation = json.optJSONObject("confirmation")?.let { try { parseConfirmation(it) } catch (_: JSONException) { null } },
+    cards = json.list("cards").mapNotNull(::parseCard),
+    buttonId = json.string("button_id"),
 )
 
 internal fun parseConfirmation(json: JSONObject): VatioConfirmation = VatioConfirmation(
@@ -44,8 +46,27 @@ internal fun parseConfirmation(json: JSONObject): VatioConfirmation = VatioConfi
 
 internal fun parseButton(json: JSONObject): VatioButton? {
     val title = json.string("title") ?: return null
+    val type = json.string("type") ?: "url"
+    // An option without its id could not be tapped; any other button is a
+    // link, or a type to skip, and needs somewhere to go.
+    if (type == "reply") {
+        val id = json.string("id")?.takeIf { it.isNotEmpty() } ?: return null
+        return VatioButton(type = type, title = title, id = id, description = json.string("description"))
+    }
     val url = json.string("url") ?: return null
-    return VatioButton(type = json.string("type") ?: "url", title = title, url = url)
+    return VatioButton(type = type, title = title, url = url)
+}
+
+// A card without a title has nothing to show; a button this version cannot
+// read leaves the card without one.
+internal fun parseCard(json: JSONObject): VatioCard? {
+    val title = json.string("title")?.takeIf { it.isNotBlank() } ?: return null
+    return VatioCard(
+        title = title,
+        text = json.string("text")?.takeIf { it.isNotBlank() },
+        image = json.string("image")?.takeIf { it.isNotBlank() },
+        button = json.optJSONObject("button")?.let(::parseButton),
+    )
 }
 
 internal fun parseAttachment(json: JSONObject): VatioAttachment = VatioAttachment(

@@ -14,15 +14,20 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -47,6 +52,7 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -65,6 +71,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
@@ -81,6 +88,8 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ai.vatio.VatioAttachment
+import ai.vatio.VatioButton
+import ai.vatio.VatioCard
 import ai.vatio.VatioChat
 import ai.vatio.VatioConfirmation
 import ai.vatio.VatioException
@@ -178,13 +187,19 @@ fun ConversationScreen(store: ChatStore, chat: VatioChat, modifier: Modifier = M
                 }
             }
             items(messages, key = { it.id }) { message ->
+                // Options and cards' buttons take a tap only on the newest
+                // message: the tap itself is a later one, and so is anything
+                // said after it.
+                val onTap = if (message.id == messages.last().id) store::tap else null
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Bubble(
                         message = message,
                         paints = message.role == VatioMessage.Role.Assistant && message.id !in store.settled,
+                        onTap = onTap,
                         onProgress = { },
                         onFinish = { store.settle(listOf(message)) },
                     )
+                    if (message.cards.isNotEmpty()) CardRow(message.cards, onTap)
                     message.confirmation?.let { ConfirmationCard(chat, it) }
                 }
             }
@@ -213,12 +228,20 @@ fun ConversationScreen(store: ChatStore, chat: VatioChat, modifier: Modifier = M
 }
 
 @Composable
-fun Bubble(message: VatioMessage, paints: Boolean, onProgress: () -> Unit, onFinish: () -> Unit) {
+fun Bubble(
+    message: VatioMessage,
+    paints: Boolean,
+    onTap: ((VatioButton) -> Unit)?,
+    onProgress: () -> Unit,
+    onFinish: () -> Unit,
+) {
     val visitor = message.isFromVisitor
     val uriHandler = LocalUriHandler.current
     // A link the reply sends as a button is drawn as one under the bubble,
-    // and comes out of the text above it.
+    // and comes out of the text above it; so do the lines that name its
+    // options, drawn as chips.
     val buttons = message.buttons.filter { it.type == "url" }
+    val options = message.buttons.filter { it.isReply }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = if (visitor) Arrangement.End else Arrangement.Start) {
         Column(Modifier.widthIn(max = 300.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Column(
@@ -239,6 +262,70 @@ fun Bubble(message: VatioMessage, paints: Boolean, onProgress: () -> Unit, onFin
             }
             buttons.forEach { button ->
                 OutlinedButton(onClick = { uriHandler.openUri(button.url) }, Modifier.fillMaxWidth()) { Text(button.title) }
+            }
+            if (options.isNotEmpty()) OptionChips(options, onTap)
+        }
+    }
+}
+
+/**
+ * The options under a reply, as chips: a tap sends one with `chat.tap`, as
+ * the visitor saying its title. With no [onTap] they are drawn closed.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun OptionChips(options: List<VatioButton>, onTap: ((VatioButton) -> Unit)?) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        options.forEach { option ->
+            SuggestionChip(
+                onClick = { onTap?.invoke(option) },
+                enabled = onTap != null,
+                label = {
+                    Column(Modifier.padding(vertical = 6.dp)) {
+                        Text(option.title)
+                        option.description?.let {
+                            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                },
+            )
+        }
+    }
+}
+
+/**
+ * The cards a reply shows, side by side in a row that scrolls: each with its
+ * picture, title, text and button. A link opens; an option is tapped like a
+ * chip, and closed the same way.
+ */
+@Composable
+fun CardRow(cards: List<VatioCard>, onTap: ((VatioButton) -> Unit)?) {
+    val uriHandler = LocalUriHandler.current
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        items(cards) { card ->
+            Column(Modifier.width(220.dp).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
+                card.image?.let {
+                    AsyncImage(
+                        model = it, contentDescription = card.title, contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxWidth().height(120.dp),
+                    )
+                }
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(card.title, fontWeight = FontWeight.SemiBold)
+                    card.text?.let {
+                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    val button = card.button
+                    when {
+                        button == null -> Unit
+                        button.isReply -> OutlinedButton(
+                            onClick = { onTap?.invoke(button) }, enabled = onTap != null, modifier = Modifier.fillMaxWidth(),
+                        ) { Text(button.title) }
+                        button.type == "url" -> OutlinedButton(
+                            onClick = { uriHandler.openUri(button.url) }, modifier = Modifier.fillMaxWidth(),
+                        ) { Text(button.title) }
+                    }
+                }
             }
         }
     }

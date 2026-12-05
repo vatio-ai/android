@@ -186,32 +186,44 @@ public class VatioChat @JvmOverloads constructor(
                 isPending = true, attachments = pendingFiles, isMediaLabel = content.isEmpty(),
             )
             nextPendingId -= 1
-            _messages.value = _messages.value + pending
-            _lastError.value = null
-
-            try {
-                val chat = ensureStarted(createIfMissing = true)
-                ready()
-
+            deliver(pending, createIfMissing = true) { chat ->
                 val path = "chats/${chat.chatId}/messages"
-                val body = if (attachments.isEmpty()) {
+                if (attachments.isEmpty()) {
                     vatio.request("POST", path, chat.chatToken, JSONObject().put("content", content))
                 } else {
                     vatio.upload(path, chat.chatToken, content, attachments)
                 }
-                val result = try { JSONObject(body) } catch (_: Exception) { null }
-                val stored = result?.optJSONObject("message")?.let { try { parseMessage(it) } catch (_: Exception) { null } }
-
-                confirm(pending, stored, result?.long("user_message_id"))
-                // Writing again moves the conversation on, and the moment with it.
-                if (_feedback.value?.rating == null) _feedback.value = null
-                repliedAt = null
-                if (!subscribed) pollFor(POLL_WINDOW)
-            } catch (e: Throwable) {
-                _messages.value = _messages.value.filterNot { it.id == pending.id }
-                throw e
             }
         }
+
+    /**
+     * The visitor's tap on an option under a reply: a button with `isReply`,
+     * from `message.buttons` or a card's `button`. It goes out as the visitor
+     * saying the option's title, and the agent gets the option's id with it.
+     * Like [send], it appears in [messages] at once, marked `isPending`, with
+     * `buttonId` set, and the reply follows.
+     *
+     * A url button is not tapped here: open its url. Throws a
+     * [VatioException] -- `invalid_button` for a button that is not an
+     * option, `unknown_button` for one the conversation's latest replies do
+     * not offer, `no_conversation`, `rate_limited`, …; on failure the pending
+     * message is removed.
+     */
+    public suspend fun tap(button: VatioButton): Unit = withContext(Dispatchers.Main.immediate) {
+        val id = button.id?.takeIf { button.isReply }
+            ?: throw VatioException("invalid_button", "tap takes a reply button; open a url button's url")
+
+        val pending = VatioMessage(
+            id = nextPendingId, role = VatioMessage.Role.User, content = button.title, createdAt = Instant.now(),
+            isPending = true, buttonId = id,
+        )
+        nextPendingId -= 1
+        // An option belongs to a reply in this conversation, so a tap never
+        // starts a new one.
+        deliver(pending, createIfMissing = false) { chat ->
+            vatio.request("POST", "chats/${chat.chatId}/messages", chat.chatToken, JSONObject().put("button_id", id))
+        }
+    }
 
     /**
      * Answers the feedback moment. [comment] (up to 2,000 characters) is
@@ -303,6 +315,38 @@ public class VatioChat @JvmOverloads constructor(
     public fun close() {
         disconnect()
         _status.value = Status.CLOSED
+    }
+
+    // Sending
+
+    // [send] and [tap] alike: the visitor's message is on screen before the
+    // network answers, the stored one takes its place once [post] returns,
+    // and a failure takes it back out.
+    private suspend fun deliver(
+        pending: VatioMessage,
+        createIfMissing: Boolean,
+        post: suspend (VisitorStorage.StoredChat) -> String,
+    ) {
+        _messages.value = _messages.value + pending
+        _lastError.value = null
+
+        try {
+            val chat = ensureStarted(createIfMissing)
+            ready()
+
+            val body = post(chat)
+            val result = try { JSONObject(body) } catch (_: Exception) { null }
+            val stored = result?.optJSONObject("message")?.let { try { parseMessage(it) } catch (_: Exception) { null } }
+
+            confirm(pending, stored, result?.long("user_message_id"))
+            // Writing again moves the conversation on, and the moment with it.
+            if (_feedback.value?.rating == null) _feedback.value = null
+            repliedAt = null
+            if (!subscribed) pollFor(POLL_WINDOW)
+        } catch (e: Throwable) {
+            _messages.value = _messages.value.filterNot { it.id == pending.id }
+            throw e
+        }
     }
 
     // Starting
@@ -453,8 +497,9 @@ public class VatioChat @JvmOverloads constructor(
 
             is Cable.Event.Updated -> {
                 // A voice note's transcript, in where the "Audio" label stood,
-                // or a confirmation card that changed. A transcript leaves the
-                // card.
+                // or a confirmation card that changed. An update carries
+                // neither buttons nor cards, so the message keeps its own, and
+                // a transcript leaves the confirmation card.
                 _messages.value = _messages.value.map {
                     if (it.id != event.id) return@map it
                     it.copy(

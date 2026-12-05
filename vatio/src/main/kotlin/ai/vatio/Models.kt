@@ -5,6 +5,7 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import java.io.File
+import java.text.Normalizer
 import java.time.Instant
 
 /** One message in a conversation, as the visitor sees it. */
@@ -29,9 +30,11 @@ public data class VatioMessage(
      */
     val isMediaLabel: Boolean = false,
     /**
-     * Links the agent's reply sends as buttons. [content] still has each one
+     * What the agent's reply puts under its text: one link (type `url`), or
+     * up to ten options to tap (type `reply`). [content] still names each one
      * as the agent wrote it, for a client that draws none: to draw them, show
-     * [textWithoutButtons] and a button per entry under it.
+     * [textWithoutButtons] and a button per entry under it, and send a reply
+     * button's tap with [VatioChat.tap].
      */
     val buttons: List<VatioButton> = emptyList(),
     /**
@@ -40,17 +43,36 @@ public data class VatioMessage(
      * their tap answers it: [VatioChat.answerConfirmation].
      */
     val confirmation: VatioConfirmation? = null,
+    /**
+     * Cards the reply shows, two to ten, each with a picture, a title, a text
+     * and a button (a link or an option). Each card's title is still a line
+     * of [content], which [textWithoutButtons] leaves out.
+     */
+    val cards: List<VatioCard> = emptyList(),
+    /** On the visitor's own message that was a tap: the option's id; null otherwise. */
+    val buttonId: String? = null,
 ) {
     val isFromVisitor: Boolean get() = role == Role.User
 
     /**
-     * [content] without the links its buttons carry, for the text above the
-     * buttons. A link on a line of its own takes the line with it, one inside
-     * a sentence leaves its words: how Vatio takes it out of a WhatsApp
-     * message.
+     * [content] without what its buttons and cards draw, for the text above
+     * them: a button's link (a link on a line of its own takes the line with
+     * it, one inside a sentence leaves its words), and the lines that name an
+     * option or a card. How Vatio takes them out of a WhatsApp message.
      */
     val textWithoutButtons: String
-        get() = buttons.filter { it.isLink }.fold(content) { text, button -> withoutLink(text, button.url) }
+        get() {
+            val linked = buttons.filter { it.isLink }.fold(content) { text, button -> withoutLink(text, button.url) }
+            val titles = (buttons.filter { it.type == "reply" }.map { it.title } + cards.map { it.title })
+                .filter { it.isNotBlank() }
+                .mapTo(HashSet(), ::plainLine)
+            if (titles.isEmpty()) return linked
+            return linked.split("\n")
+                .filter { line -> plainLine(line).let { it.isEmpty() || it !in titles } }
+                .joinToString("\n")
+                .replace(Regex("\n{3,}"), "\n\n")
+                .trim()
+        }
 
     public sealed interface Role {
         public data object User : Role
@@ -68,18 +90,48 @@ public data class VatioMessage(
     }
 }
 
-/** A link the reply sends as a button. */
+/**
+ * What a button says ([title], in the visitor's language) and does, by [type]:
+ * - `url` opens [url].
+ * - `reply` is an option a tool returned: [VatioChat.tap] sends it, as the
+ *   visitor saying [title], and the agent gets its [id] with it.
+ *   [description] is an optional line under the title.
+ *
+ * Skip a button whose type you do not know.
+ */
 public data class VatioButton(
-    /** `url` today. Skip a button whose type you do not know. */
+    /** `url` or `reply`. */
     val type: String,
     /** What the button says, in the visitor's language. */
     val title: String,
-    /** Where it goes, for a `url` button. */
-    val url: String,
+    /** Where it goes, for a `url` button; empty for an option. */
+    val url: String = "",
+    /** What the agent gets when the visitor taps it, for a `reply` button; null for a link. */
+    val id: String? = null,
+    /** A line under the title, for a `reply` button that has one. */
+    val description: String? = null,
 ) {
+    /** An option to send with [VatioChat.tap]. */
+    val isReply: Boolean
+        get() = type == "reply" && !id.isNullOrEmpty()
+
     internal val isLink: Boolean
         get() = type == "url" && (url.startsWith("https://", ignoreCase = true) || url.startsWith("http://", ignoreCase = true))
 }
+
+/**
+ * A card the reply shows: draw them side by side, each with its [image],
+ * [title], [text] and [button]. A card without a picture is still a card.
+ */
+public data class VatioCard(
+    val title: String,
+    /** A short text under the title; null when there is none. */
+    val text: String? = null,
+    /** The picture's https URL; null when there is none. */
+    val image: String? = null,
+    /** A link to open or an option to tap ([VatioButton.isReply]); null when there is none. */
+    val button: VatioButton? = null,
+)
 
 /**
  * A card asking the visitor to confirm something the agent is about to do for
@@ -130,6 +182,24 @@ public data class VatioConfirmation(
 }
 
 private val LEFTOVER = Regex("^[\\s\\p{P}\\p{S}]*$")
+
+// A line as Vatio compares it with an option's title: without a list's mark
+// ("1.", "-", "•", an emoji), bold or a closing period, in lower case. The
+// same steps as the web SDK's, with [0-9] where it has \d, because Android's
+// \d also takes other scripts' digits.
+private val MARK = Regex("^\\s*(?:(?:[-*•·–—]|[0-9]{1,2}[.)]|[a-z][.)])\\s+|[\\p{So}\uFE0F\u200D]+\\s*)", RegexOption.IGNORE_CASE)
+private val EMPHASIS = Regex("\\*\\*|__|`")
+private val CLOSING = Regex("[\\s.,;!]+$")
+private val SPACES = Regex(" {2,}")
+
+private fun plainLine(text: String): String =
+    Normalizer.normalize(text, Normalizer.Form.NFKC)
+        .replace(EMPHASIS, "")
+        .replaceFirst(MARK, "")
+        .trim()
+        .replace(CLOSING, "")
+        .replace(SPACES, " ")
+        .lowercase()
 
 private fun withoutLink(text: String, url: String): String {
     val escaped = Regex.escape(url)

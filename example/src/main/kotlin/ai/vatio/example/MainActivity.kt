@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import ai.vatio.Vatio
+import ai.vatio.VatioButton
 import ai.vatio.VatioChat
 import ai.vatio.VatioException
 import ai.vatio.VatioMessage
@@ -168,6 +169,18 @@ class ChatStore(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             try {
                 chat.send(question, attachments)
+            } catch (e: VatioException) {
+                sendError = "${e.code}: ${e.message}"
+            }
+        }
+    }
+
+    /** An option under a reply, or on one of its cards. */
+    fun tap(button: VatioButton) {
+        sendError = null
+        viewModelScope.launch {
+            try {
+                chat.tap(button)
             } catch (e: VatioException) {
                 sendError = "${e.code}: ${e.message}"
             }
